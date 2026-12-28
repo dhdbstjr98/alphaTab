@@ -11,6 +11,7 @@ import {
     getTabOnlySiblingBar,
     hasTabOnlyLyricEvents,
     isTabOnlyRendering,
+    isTabOnlyRepresentativeStaff,
     TabOnlyOverlayGlyph
 } from '@coderline/alphatab/rendering/glyphs/TabOnlyOverlayGlyph';
 import { EffectInfo } from '@coderline/alphatab/rendering/EffectInfo';
@@ -37,6 +38,12 @@ export class LyricsEffectInfo extends EffectInfo {
     }
 
     public shouldCreateGlyph(_settings: Settings, beat: Beat, renderer?: BarRendererBase): boolean {
+        // BandPlayer patch: TAB 전용 보기 모드에서는 하단(TabOnlyBottomLyricsEffectInfo) 경로가
+        // <lyric> + <words> 가사를 리듬 최하단 아래에 그리므로 상단 밴드 경로를 비활성화한다.
+        // (오선보+TAB Default 렌더링에는 영향 없음)
+        if (renderer && isTabOnlyRendering(renderer) && isTabOnlyRepresentativeStaff(beat.voice.bar.staff)) {
+            return false;
+        }
         if (beat.lyrics) {
             return true;
         }
