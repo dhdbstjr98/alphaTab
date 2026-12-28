@@ -1,9 +1,11 @@
 import { BeatSubElement } from '@coderline/alphatab/model/Beat';
+import { AccentuationType } from '@coderline/alphatab/model/AccentuationType';
 import { Duration } from '@coderline/alphatab/model/Duration';
 import { GraceType } from '@coderline/alphatab/model/GraceType';
 import { type Note, NoteSubElement } from '@coderline/alphatab/model/Note';
 import { TabRhythmMode } from '@coderline/alphatab/NotationSettings';
 import { NoteXPosition, NoteYPosition } from '@coderline/alphatab/rendering/BarRendererBase';
+import { AccentuationGlyph } from '@coderline/alphatab/rendering/glyphs/AccentuationGlyph';
 import { ArticStaccatoAboveGlyph } from '@coderline/alphatab/rendering/glyphs/ArticStaccatoAboveGlyph';
 import { AugmentationDotGlyph } from '@coderline/alphatab/rendering/glyphs/AugmentationDotGlyph';
 import { BeatOnNoteGlyphBase } from '@coderline/alphatab/rendering/glyphs/BeatOnNoteGlyphBase';
@@ -12,6 +14,7 @@ import { NoteNumberGlyph } from '@coderline/alphatab/rendering/glyphs/NoteNumber
 import { SlashNoteHeadGlyph } from '@coderline/alphatab/rendering/glyphs/SlashNoteHeadGlyph';
 import { TabNoteChordGlyph } from '@coderline/alphatab/rendering/glyphs/TabNoteChordGlyph';
 import { TabRestGlyph } from '@coderline/alphatab/rendering/glyphs/TabRestGlyph';
+import { isTabOnlyRendering, isTabOnlyRepresentativeStaff } from '@coderline/alphatab/rendering/glyphs/TabOnlyOverlayGlyph';
 import { TremoloPickingGlyph } from '@coderline/alphatab/rendering/glyphs/TremoloPickingGlyph';
 import type { TabBarRenderer } from '@coderline/alphatab/rendering/TabBarRenderer';
 import type { BeatBounds } from '@coderline/alphatab/rendering/utils/BeatBounds';
@@ -148,6 +151,28 @@ export class TabBeatGlyph extends BeatOnNoteGlyphBase {
             // 표준 오선보와 동일하게 ArticStaccatoAboveGlyph 를 beatEffects 에 등록한다.
             if (this.container.beat.notes.some(n => n.isStaccato) && !beatEffects.has('Staccato')) {
                 beatEffects.set('Staccato', new ArticStaccatoAboveGlyph(0, 0));
+            }
+
+            // BandPlayer patch: TAB 전용 보기 모드에서만 오선보(ScoreBeatGlyph) 규칙대로
+            // 악센트/강한 악센트/테뉴토를 표시한다(Default 모드 회귀 0).
+            // 동일 beat 에 여러 note 가 있어도 글리프는 1개만 생성하고, beatEffects 스택에
+            // 등록해 스타카토·프렛 숫자와 수직으로 분리한다.
+            if (
+                isTabOnlyRendering(this.renderer) &&
+                isTabOnlyRepresentativeStaff(this.renderer.bar.staff)
+            ) {
+                const accNote = this.container.beat.notes.find(n => n.accentuated !== AccentuationType.None);
+                if (accNote) {
+                    const key =
+                        accNote.accentuated === AccentuationType.Normal
+                            ? 'Accent'
+                            : accNote.accentuated === AccentuationType.Heavy
+                              ? 'HAccent'
+                              : 'Tenuto';
+                    if (!beatEffects.has(key)) {
+                        beatEffects.set(key, new AccentuationGlyph(0, 0, accNote));
+                    }
+                }
             }
         } else {
             const line = Math.floor((this.renderer.bar.staff.tuning.length - 1) / 2);

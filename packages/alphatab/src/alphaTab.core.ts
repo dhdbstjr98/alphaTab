@@ -45,6 +45,10 @@ export { WebPlatform } from '@coderline/alphatab/platform/javascript/WebPlatform
 
 export { VersionInfo as meta } from '@coderline/alphatab/generated/VersionInfo';
 
+// BandPlayer patch: TAB 전용 보기 모드(코드/가사/마커/악센트 보완)를 포함한 포크 번들 식별 플래그.
+// player.js 는 이 플래그가 없는 구버전 캐시 번들에서 TAB 전용 모드를 활성화하지 않는다.
+export const BandPlayerTabMeta = true;
+
 // alphaTab2.0: We should reliminate the big bundles but ship individual
 // modules which can be imported. e.g. import { Track } from '@coderline/alphatab/model/Track'
 // for this generally some reoganization is likely needed to void circular dependencies better

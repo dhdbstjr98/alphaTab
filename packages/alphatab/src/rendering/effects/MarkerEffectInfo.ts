@@ -9,6 +9,7 @@ import { TextGlyph } from '@coderline/alphatab/rendering/glyphs/TextGlyph';
 import { EffectInfo } from '@coderline/alphatab/rendering/EffectInfo';
 import type { Settings } from '@coderline/alphatab/Settings';
 import { NotationElement } from '@coderline/alphatab/NotationSettings';
+import { isTabOnlyRendering, isTabOnlyRepresentativeStaff } from '@coderline/alphatab/rendering/glyphs/TabOnlyOverlayGlyph';
 
 /**
  * @internal
@@ -33,9 +34,12 @@ export class MarkerEffectInfo extends EffectInfo {
         return EffectBarGlyphSizing.SinglePreBeat;
     }
 
-    public shouldCreateGlyph(_settings: Settings, beat: Beat): boolean {
+    public shouldCreateGlyph(_settings: Settings, beat: Beat, renderer?: BarRendererBase): boolean {
+        const staff = beat.voice.bar.staff;
+        const tabOnlyRep = !!renderer && isTabOnlyRendering(renderer) && isTabOnlyRepresentativeStaff(staff);
         return (
-            beat.voice.bar.staff.index === 0 &&
+            // BandPlayer patch: TAB 전용 보기 모드에서는 대표 TAB 보표가 마디당 1회 표시한다.
+            (staff.index === 0 || tabOnlyRep) &&
             beat.voice.index === 0 &&
             beat.index === 0 &&
             beat.voice.bar.masterBar.isSectionStart

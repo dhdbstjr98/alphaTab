@@ -47,7 +47,7 @@ export abstract class EffectInfo {
      * @param beat the beat storing the data
      * @returns true if the beat has the effect set, otherwise false.
      */
-    public abstract shouldCreateGlyph(settings: Settings, beat: Beat): boolean;
+    public abstract shouldCreateGlyph(settings: Settings, beat: Beat, renderer?: BarRendererBase): boolean;
 
     /**
      * Gets the sizing mode of the glyphs created by this info.
