@@ -58,7 +58,7 @@ export class EffectBand extends Glyph {
 
     public static shouldCreateGlyph(beat: Beat, info: EffectInfo, renderer: BarRendererBase) {
         return (
-            info.shouldCreateGlyph(renderer.settings, beat) &&
+            info.shouldCreateGlyph(renderer.settings, beat, renderer) &&
             (!info.hideOnMultiTrack || renderer.staff!.trackIndex === 0)
         );
     }
@@ -128,7 +128,7 @@ export class EffectBand extends Glyph {
                 if (b.index > 0 || this.renderer.index > 0) {
                     // check if the previous beat also had this effect
                     const prevBeat = b.previousBeat!;
-                    if (this.info.shouldCreateGlyph(this.renderer.settings, prevBeat)) {
+                    if (this.info.shouldCreateGlyph(this.renderer.settings, prevBeat, this.renderer)) {
                         // first load the effect bar renderer and glyph
                         let prevEffect: EffectGlyph | null = null;
                         if (b.index > 0 && this._effectGlyphs[b.voice.index].has(prevBeat.index)) {

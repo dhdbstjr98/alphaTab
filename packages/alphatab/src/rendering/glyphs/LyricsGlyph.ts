@@ -12,6 +12,13 @@ export class LyricsGlyph extends EffectGlyph {
     public font: Font;
     public textAlign: TextAlign;
 
+    /**
+     * BandPlayer patch: TAB 전용 오버레이 글리프가 폭을 측정할 때 사용한다.
+     */
+    public get lines(): string[] {
+        return this._lines;
+    }
+
     public constructor(x: number, y: number, lines: string[], font: Font, textAlign: TextAlign = TextAlign.Center) {
         super(x, y);
         this._lines = lines;

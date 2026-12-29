@@ -1195,8 +1195,11 @@ export class StaffSystem {
         if (this.allStaves.length === 0 || this.layout.renderer.tracks!.length === 0) {
             return 0;
         }
-        const bar: Bar = this.layout.renderer.tracks![0].staves[0].bars[index];
-        const renderer: BarRendererBase = this.layout.getRendererForBar(this.allStaves[0].staffId, bar)!;
-        return renderer.x;
+        // BandPlayer patch: TAB 전용 모드에서는 staves[0](오선보)이 렌더되지 않으므로
+        // 실제로 렌더된 첫 보표(allStaves[0].modelStaff)의 bar 를 조회해야 한다.
+        // (기존 코드는 tracks[0].staves[0] 기준이라 TAB 전용 가로 스크롤에서 null 크래시)
+        const bar: Bar = this.allStaves[0].modelStaff.bars[index];
+        const renderer: BarRendererBase | null = this.layout.getRendererForBar(this.allStaves[0].staffId, bar);
+        return renderer ? renderer.x : 0;
     }
 }

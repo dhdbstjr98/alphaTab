@@ -4,6 +4,7 @@ import type { BarRendererBase } from '@coderline/alphatab/rendering/BarRendererB
 import type { EffectBandInfo } from '@coderline/alphatab/rendering/BarRendererFactory';
 import { EffectBand } from '@coderline/alphatab/rendering/EffectBand';
 import { EffectBandSizingInfo } from '@coderline/alphatab/rendering/EffectBandSizingInfo';
+import { StaveProfile } from '@coderline/alphatab/StaveProfile';
 import type { EffectInfo } from '@coderline/alphatab/rendering/EffectInfo';
 
 /**
@@ -126,6 +127,24 @@ export class EffectBandContainer {
         // const paddingBottom = this._isTopContainer ? this._renderer.settings.display.effectBandPaddingBottom : 0;
         const paddingTop = 0;
         const paddingBottom = this._renderer.settings.display.effectBandPaddingBottom;
+
+        // BandPlayer fork fix (TAB 전용): 공유 슬롯 높이를 '그 슬롯에 속한 모든 마디 밴드의
+        //  최종 실측 높이 최댓값'으로 재계산한다(한 마디가 덮어써서 다른 마디 가사가 잘리거나,
+        //  예비 레이아웃의 큰 값이 남아 여백이 뜨는 문제 해소).
+        if (this._renderer.settings.display.staveProfile === StaveProfile.Tab) {
+            for (const slot of this._effectBandSizingInfo.slots) {
+                let maxH = 0;
+                for (const band of slot.bands) {
+                    const bh = band.originalHeight > 0 ? band.originalHeight : band.height;
+                    if (bh > maxH) {
+                        maxH = bh;
+                    }
+                }
+                if (maxH > 0) {
+                    slot.shared.height = maxH;
+                }
+            }
+        }
 
         for (const slot of this._effectBandSizingInfo.slots) {
             slot.shared.y = y;

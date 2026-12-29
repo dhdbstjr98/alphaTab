@@ -7,6 +7,10 @@ import { TextGlyph } from '@coderline/alphatab/rendering/glyphs/TextGlyph';
 import { EffectInfo } from '@coderline/alphatab/rendering/EffectInfo';
 import type { Settings } from '@coderline/alphatab/Settings';
 import { NotationElement } from '@coderline/alphatab/NotationSettings';
+import {
+    isTabOnlyRendering,
+    isTabOnlyRepresentativeStaff
+} from '@coderline/alphatab/rendering/glyphs/TabOnlyOverlayGlyph';
 
 /**
  * @internal
@@ -28,7 +32,13 @@ export class TextEffectInfo extends EffectInfo {
         return EffectBarGlyphSizing.SingleOnBeat;
     }
 
-    public shouldCreateGlyph(_settings: Settings, beat: Beat): boolean {
+    public shouldCreateGlyph(_settings: Settings, beat: Beat, renderer?: BarRendererBase): boolean {
+        // BandPlayer patch: TAB 전용 보기 모드에서는 <words> 를 주법(Top)/가사(Bottom)로 분리하는
+        // 전용 경로(TabOnlyWordsTopEffectInfo / TabOnlyBottomLyricsEffectInfo)가 처리한다.
+        // (오선보+TAB Default 렌더링에는 영향 없음)
+        if (renderer && isTabOnlyRendering(renderer) && isTabOnlyRepresentativeStaff(beat.voice.bar.staff)) {
+            return false;
+        }
         return !!beat.text;
     }
 

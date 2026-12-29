@@ -59,6 +59,10 @@ import { TabWhammyEffectInfo } from '@coderline/alphatab/rendering/effects/TabWh
 import { TapEffectInfo } from '@coderline/alphatab/rendering/effects/TapEffectInfo';
 import { TempoEffectInfo } from '@coderline/alphatab/rendering/effects/TempoEffectInfo';
 import { TextEffectInfo } from '@coderline/alphatab/rendering/effects/TextEffectInfo';
+import {
+    TabOnlyBottomLyricsEffectInfo,
+    TabOnlyWordsTopEffectInfo
+} from '@coderline/alphatab/rendering/glyphs/TabOnlyTextEffects';
 import { TrillEffectInfo } from '@coderline/alphatab/rendering/effects/TrillEffectInfo';
 import { TripletFeelEffectInfo } from '@coderline/alphatab/rendering/effects/TripletFeelEffectInfo';
 import { WahPedalEffectInfo } from '@coderline/alphatab/rendering/effects/WahPedalEffectInfo';
@@ -560,7 +564,12 @@ export class Environment {
                 effect: new GolpeEffectInfo(GolpeType.Thumb),
                 mode: EffectBandMode.OwnedBottom,
                 shouldCreate: staff => !staff.showStandardNotation
-            }
+            },
+
+            // BandPlayer patch: TAB 전용 보기 모드에서만 동작하는 <words> 주법(상단, 코드 아래) /
+            // 가사(하단, 리듬·튜플릿 아래) 밴드. Default 프로파일에서는 shouldCreateGlyph 가 항상 false.
+            { effect: new TabOnlyWordsTopEffectInfo(), mode: EffectBandMode.OwnedTop, order: 900 },
+            { effect: new TabOnlyBottomLyricsEffectInfo(), mode: EffectBandMode.OwnedBottom, order: 1000 }
         ])
     ];
 
