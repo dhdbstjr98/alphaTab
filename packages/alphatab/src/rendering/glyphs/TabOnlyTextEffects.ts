@@ -56,7 +56,29 @@ function isTabOnlyTopDirectivePattern(line: string): boolean {
     if (/^\/[A-G][#b]?$/.test(line)) {
         return true;
     }
+    // 한글 연주 지시어(단독/괄호) — 가사로 오분류되지 않게 Top 유지
+    if (/^(\(?\s*(드럼|기타|베이스|솔로|시작|낮은|높은|옥타브|뮤트|슬랩|핑거)\s*\)?)(\s|$)/.test(line)) {
+        return true;
+    }
     return false;
+}
+
+/**
+ * 디버그 훅: 카탈로그에 없는(규칙으로 분류된) 신규 문자열을 브라우저에서만 수집한다.
+ */
+function recordTabOnlyUnclassified(line: string, cls: 'top' | 'bottom'): void {
+    try {
+        const g = typeof globalThis !== 'undefined' ? (globalThis as any) : null;
+        if (!g || !g.window) {
+            return;
+        }
+        const arr: string[] = g.window.__bpTabOnlyUnclassified || (g.window.__bpTabOnlyUnclassified = []);
+        if (arr.length < 500) {
+            arr.push(`${cls}\t${line}`);
+        }
+    } catch (e) {
+        // noop
+    }
 }
 
 /** 미등록 신규 문자열용: 가사(일반 문장) 판정 */
@@ -85,11 +107,14 @@ export function splitTabOnlyWords(text: string | null | undefined): TabOnlyWords
         } else if (TAB_ONLY_WORDS_BOTTOM.has(line)) {
             bottom.push(line);
         } else if (isTabOnlyTopDirectivePattern(line)) {
+            recordTabOnlyUnclassified(line, 'top');
             top.push(line);
         } else if (isTabOnlyBottomLyricLike(line)) {
+            recordTabOnlyUnclassified(line, 'bottom');
             bottom.push(line);
         } else {
             // 짧은 영문 약어/기호는 안전하게 Top 유지
+            recordTabOnlyUnclassified(line, 'top');
             top.push(line);
         }
     }
@@ -114,15 +139,36 @@ const TAB_ONLY_ROW_GAP = 2;
 const TAB_ONLY_MIN_WRAP_WIDTH = 56;
 
 /**
+ * 시스템 단위 가용 폭 한계(마디 로컬 좌표 px).
+ *  - rightLimit: 현재 시스템 오른쪽 끝까지의 폭(마디 폭보다 넓을 수 있다)
+ *  - nextEventBound: 뒤쪽 마디에서 처음 나오는 하단 가사 이벤트의 왼쪽 경계(없으면 undefined)
+ */
+interface TabOnlyTextAlignBounds {
+    rightLimit?: number;
+    nextEventBound?: number;
+    /** true = 앞 마디에 가사가 있어 좌측 시프트 금지(앞 마디 가사가 이 마디 영역을 쓰고 있음) */
+    noLeftShift?: boolean;
+}
+
+/**
  * 마디 안 이벤트들을 시간순 x 좌표로 배치한다.
- *  - wrapLyrics=true 이면 마디 우측 경계(또는 다음 이벤트 시작) 까지의 가용 폭으로 긴 가사를 자동 줄바꿈.
+ *  - wrapLyrics=true 이면 시스템 단위 가용 폭(다음 마디 첫 가사 시작 또는 시스템 끝)까지의 폭으로 긴 가사를 자동 줄바꿈.
  *  - 앞 이벤트의 우측 끝과 겹치면 여유가 있으면 오른쪽으로 밀고, 없으면 다음 행으로 내린다.
  */
-function alignTextOverlayEvents(renderer: BarRendererBase, events: TabOnlyTextOverlayEvent[], wrapLyrics: boolean): number {
+function alignTextOverlayEvents(
+    renderer: BarRendererBase,
+    events: TabOnlyTextOverlayEvent[],
+    wrapLyrics: boolean,
+    bounds?: TabOnlyTextAlignBounds
+): number {
     const startX = renderer.beatGlyphsStart;
     const endX = renderer.postBeatGlyphsStart;
     const curve = buildBarBeatPoints(renderer, startX, endX);
-    const limitRight = Math.max(0, renderer.width);
+    const limitRight = Math.max(0, bounds && bounds.rightLimit !== undefined ? bounds.rightLimit : renderer.width);
+    let systemRight = limitRight;
+    if (bounds && bounds.nextEventBound !== undefined && bounds.nextEventBound < systemRight) {
+        systemRight = Math.max(0, bounds.nextEventBound);
+    }
     const n = events.length;
 
     let rowY = 0;
@@ -135,16 +181,25 @@ function alignTextOverlayEvents(renderer: BarRendererBase, events: TabOnlyTextOv
         const anchor = timeToX(curve, e.time);
 
         // 다음 이벤트 시작 X (같은 마디 안 수평 충돌/줄바꿈 상한)
-        let boundRight = limitRight;
+        let boundRight = systemRight;
         if (i + 1 < n) {
             const nextAnchor = timeToX(curve, events[i + 1].time);
-            if (nextAnchor > anchor + 1) {
+            if (nextAnchor > anchor + 1 && nextAnchor < boundRight) {
                 boundRight = Math.min(boundRight, nextAnchor);
             }
         }
 
+        // 왼쪽 여유: 같은 행의 앞 이벤트 우측 + GAP (첫 행은 마디 왼쪽 끝)
+        const freeLeft = rowRight === Number.NEGATIVE_INFINITY ? 0 : rowRight + TAB_ONLY_MIN_EVENT_GAP;
+
+        const allowLeftShift = !(bounds && bounds.noLeftShift);
         if (wrapLyrics && e.glyph instanceof TabOnlyLyricsLinesGlyph) {
-            const allow = Math.max(TAB_ONLY_MIN_WRAP_WIDTH, boundRight - anchor - TAB_ONLY_MIN_EVENT_GAP);
+            // 좌우 여유를 함께 써서 줄바꿈을 최소화한다(앞 가사·다음 가사와 겹치지 않는 구역 전체).
+            //  단, 앞 마디에 가사가 있어 좌측 시프트가 금지된 마디는 anchor 오른쪽만 사용한다.
+            const regionLeft = (e.center || allowLeftShift) ? freeLeft : anchor;
+            const rawAllow = boundRight - regionLeft - TAB_ONLY_MIN_EVENT_GAP;
+            // 남은 공간이 최소 폭보다 좁으면 실제 여유만큼만 쓴다(넘침·겹침 금지). 최소 24px 보장.
+            const allow = rawAllow < TAB_ONLY_MIN_WRAP_WIDTH ? Math.max(24, rawAllow) : rawAllow;
             if (e.glyph.naturalWidth > allow) {
                 e.glyph.setMaxWidth(allow);
             } else if (e.glyph.maxWidth > 0) {
@@ -153,17 +208,30 @@ function alignTextOverlayEvents(renderer: BarRendererBase, events: TabOnlyTextOv
         }
 
         const w = e.glyph.width;
-        let left = e.center ? anchor - w / 2 : anchor;
+        let left: number;
+        if (e.center) {
+            // [freeLeft, boundRight] 안에서 가능한 한 anchor 중심 유지
+            left = anchor - w / 2;
+            if (left + w > boundRight) {
+                left = boundRight - w;
+            }
+            if (left < freeLeft) {
+                left = freeLeft;
+            }
+        } else {
+            left = anchor;
+            if (left + w > boundRight) {
+                // 남은 공간이 부족하면 왼쪽 여유를 활용한다(앞 마디에 가사가 있으면 금지).
+                left = allowLeftShift ? Math.max(freeLeft, boundRight - w) : Math.max(0, boundRight - w);
+            }
+        }
         if (left < 0) {
             left = 0;
-        }
-        if (left + w > limitRight) {
-            left = Math.max(0, limitRight - w);
         }
 
         if (left < rowRight + TAB_ONLY_MIN_EVENT_GAP) {
             const pushed = rowRight + TAB_ONLY_MIN_EVENT_GAP;
-            if (pushed + w <= limitRight - 1) {
+            if (pushed + w <= boundRight - 1 || pushed + w <= limitRight - 1) {
                 left = pushed;
             } else {
                 // 여유 공간이 없으면 다음 행으로 내려 글자가 절대 겹치지 않게 한다.
@@ -262,7 +330,11 @@ export function collectTabOnlyBottomLyricEvents(
             }
             clean.push(t);
         }
-        if (!any) {
+        // 배열 맨 뒤의 빈 행만 제거한다(선행·중간 빈 행은 절 인덱스라 유지).
+        while (clean.length > 0 && clean[clean.length - 1] === '') {
+            clean.pop();
+        }
+        if (!any || clean.length === 0) {
             return;
         }
         const text = clean.join('\u0001');
@@ -302,7 +374,7 @@ export function hasTabOnlyBottomLyricEvents(tabBar: Bar, stdBar: Bar | null): bo
     for (const bar of stdBar ? [tabBar, stdBar] : [tabBar]) {
         for (const v of bar.voices) {
             for (const b of v.beats) {
-                if (b.lyrics && b.lyrics.length > 0) {
+                if (b.lyrics && b.lyrics.length > 0 && b.lyrics.some(l => l !== undefined && l !== null && l.trim().length > 0)) {
                     return true;
                 }
                 if (b.text && splitTabOnlyWords(b.text).bottom.length > 0) {
@@ -496,6 +568,110 @@ export class TabOnlyTextOverlayGlyph extends EffectGlyph {
     }
 }
 
+/** 같은 시스템의 뒤쪽 마디에서 처음 나오는 하단 가사 이벤트(없으면 null) */
+function firstTabOnlyBottomEvent(renderer: BarRendererBase): TabOnlyTextOverlayEvent | null {
+    const be: any = (renderer as any).bottomEffects;
+    const bands: any[] | undefined = be && be._bands;
+    if (!bands) {
+        return null;
+    }
+    for (const band of bands) {
+        if (band.isEmpty || !(band.info instanceof TabOnlyBottomLyricsEffectInfo)) {
+            continue;
+        }
+        for (const g of band.iterateAllGlyphs()) {
+            const gg = g as TabOnlyBottomLyricsGlyph;
+            if (gg && gg.events && gg.events.length > 0) {
+                return gg.events[0];
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * 시스템 단위 가용 폭 한계를 계산한다(마디 로컬 좌표 px).
+ *  - rightLimit  = 시스템 마지막 마디 우측 끝까지
+ *  - nextEventBound = 뒤쪽 마디 첫 하단 가사 이벤트의 왼쪽 경계(있으면 그 앞까지만 사용)
+ */
+
+/**
+ * 뒤쪽 마디 j 의 첫 하단 가사 이벤트가 최종적으로 시작할 '가장 왼쪽' 위치를 예측한다(보수적).
+ * 뒤 마디가 좁아 줄바꿈 후 왼쪽으로 당겨지는 경우까지 반영해 앞 마디 글리프와 겹침을 막는다.
+ */
+function predictNextBottomLeft(list: BarRendererBase[], j: number, dx: number): number {
+    const r = list[j];
+    const ev = firstTabOnlyBottomEvent(r);
+    if (!ev) {
+        return dx;
+    }
+    const curve = buildBarBeatPoints(r, r.beatGlyphsStart, r.postBeatGlyphsStart);
+    const ax = timeToX(curve, ev.time);
+    const len = list.length;
+    let nextRight = 0;
+    for (let k = j; k < len; k++) {
+        nextRight += list[k].width;
+    }
+    let nb: number | undefined;
+    let ndx = 0;
+    for (let m = j + 1; m < len; m++) {
+        ndx += list[m - 1].width;
+        const e2 = firstTabOnlyBottomEvent(list[m]);
+        if (!e2) {
+            continue;
+        }
+        const c2 = buildBarBeatPoints(list[m], list[m].beatGlyphsStart, list[m].postBeatGlyphsStart);
+        const half2 = e2.center ? (e2.glyph as TabOnlyLyricsLinesGlyph).naturalWidth / 2 : 0;
+        nb = ndx + timeToX(c2, e2.time) - half2;
+        break;
+    }
+    const bound = nb !== undefined ? Math.min(nextRight, nb) : nextRight;
+    const allow = Math.max(24, bound - TAB_ONLY_MIN_EVENT_GAP);
+    const lg = ev.glyph as TabOnlyLyricsLinesGlyph;
+    const w = Math.min(lg.naturalWidth, allow);
+    if (ev.center) {
+        return dx + Math.max(0, Math.min(ax - w / 2, bound - w));
+    }
+    if (ax + w <= bound) {
+        return dx + ax;
+    }
+    return dx + Math.max(0, bound - w);
+}
+
+function computeTabOnlyBottomBounds(renderer: BarRendererBase): TabOnlyTextAlignBounds {
+    const staff = renderer.staff;
+    if (!staff || !staff.barRenderers || staff.barRenderers.length === 0) {
+        return {};
+    }
+    const list = staff.barRenderers;
+    const idx = renderer.index;
+    if (idx < 0 || idx >= list.length) {
+        return {};
+    }
+    // 🚨 정렬 시점에는 뒤쪽 마디의 x 가 아직 확정되지 않을 수 있다(0).
+    //    마디 렌더러는 x 축으로 빈틈없이 타일링되므로 폭 누적으로 상대 위치를 계산한다.
+    let rightLimit = 0;
+    for (let k = idx; k < list.length; k++) {
+        rightLimit += list[k].width;
+    }
+    let dx = 0;
+    let nextEventBound: number | undefined;
+    for (let j = idx + 1; j < list.length; j++) {
+        dx += list[j - 1].width;
+        const r = list[j];
+        const ev = firstTabOnlyBottomEvent(r);
+        if (!ev) {
+            continue;
+        }
+        // 8px 안전 여유: 예측 오차(줄바꿈 폭 추정)로 인한 미세 겹침까지 차단
+        nextEventBound = Math.max(0, predictNextBottomLeft(list, j, dx) - 8);
+        break;
+    }
+    // 좌측 시프트는 항상 허용한다 — 앞 마디는 predictNextBottomLeft() 로 이 마디의
+    //  최소 시작 위치(보수적)까지만 쓰므로 겹치지 않는다.
+    return { rightLimit, nextEventBound, noLeftShift: false };
+}
+
 /**
  * 한 마디의 하단 가사 이벤트를 담는 합성 글리프.
  * 리듬/빔/튜플릿 등 콘텐츠 최하단 아래 GAP_TOP 만큼 여백을 둔 뒤 가사를 그린다.
@@ -527,9 +703,9 @@ export class TabOnlyBottomLyricsGlyph extends EffectGlyph {
         this.width = w;
     }
 
-    public alignToRenderer(renderer: BarRendererBase): void {
-        const h = alignTextOverlayEvents(renderer, this.events, true);
-        // 줄바꿈/행 이동으로 높이가 늘었으므로 밴드 높이 계산에 반영한다.
+    public alignToRenderer(renderer: BarRendererBase, bounds?: TabOnlyTextAlignBounds): void {
+        const h = alignTextOverlayEvents(renderer, this.events, true, bounds);
+        // 줄바꿈/행 이동으로 높이는 늘거나 줄 수 있다 → 최종 실측값으로 항상 갱신.
         this.height = h > 0 ? h + TabOnlyBottomLyricsGlyph.GAP_TOP : 0;
         this.x = 0;
         this.y = 0;
@@ -589,17 +765,24 @@ export class TabOnlyWordsTopEffectInfo extends EffectInfo {
 
     public override onAlignGlyphs(band: EffectBand): void {
         let h = 0;
+        let found = false;
         for (const g of band.iterateAllGlyphs()) {
             if (g instanceof TabOnlyTextOverlayGlyph) {
                 g.alignToRenderer(band.renderer);
+                found = true;
                 if (g.height > h) {
                     h = g.height;
                 }
             }
         }
-        if (h > band.height) {
-            band.height = h;
-            band.originalHeight = h;
+        if (!found) {
+            return;
+        }
+        band.height = h;
+        band.originalHeight = h;
+        const slot = band.slot;
+        if (slot && slot.shared && slot.shared.uniqueEffectId === band.info.effectId) {
+            slot.shared.height = h;
         }
     }
 }
@@ -650,18 +833,27 @@ export class TabOnlyBottomLyricsEffectInfo extends EffectInfo {
 
     public override onAlignGlyphs(band: EffectBand): void {
         let h = 0;
+        let found = false;
+        const bounds = computeTabOnlyBottomBounds(band.renderer);
         for (const g of band.iterateAllGlyphs()) {
             if (g instanceof TabOnlyBottomLyricsGlyph) {
-                g.alignToRenderer(band.renderer);
+                g.alignToRenderer(band.renderer, bounds);
+                found = true;
                 if (g.height > h) {
                     h = g.height;
                 }
             }
         }
-        // 줄바꿈으로 늘어난 높이를 밴드 높이 계산(register) 전에 반영한다.
-        if (h > band.height) {
-            band.height = h;
-            band.originalHeight = h;
+        if (!found) {
+            return;
+        }
+        // 🚨 예비 레이아웃(좁은 폭)에서 커진 높이가 최종 폭에서 줄어들지 않던 단방향 갱신 버그 수정:
+        //    증가·감소 모두 최종 실측값으로 반영하고, 슬롯 공유 높이도 함께 갱신한다.
+        band.height = h;
+        band.originalHeight = h;
+        const slot = band.slot;
+        if (slot && slot.shared && slot.shared.uniqueEffectId === band.info.effectId) {
+            slot.shared.height = h;
         }
     }
 }

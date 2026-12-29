@@ -81,6 +81,9 @@ export function getTabOnlySiblingBar(bar: Bar): Bar | null {
     return std.bars[bar.index];
 }
 
+/** 같은 마디 안 코드 글리프 간 최소 수평 간격(px) */
+const TAB_ONLY_CHORD_GAP = 6;
+
 export interface TabOnlyOverlayEvent {
     /** 마디 시작 기준 displayStart(틱) */
     time: number;
@@ -274,9 +277,14 @@ export class TabOnlyOverlayGlyph extends EffectGlyph {
         const endX = renderer.postBeatGlyphsStart;
         const curve = buildBarBeatPoints(renderer, startX, endX);
 
+        let prevRight = Number.NEGATIVE_INFINITY;
         for (const e of this.events) {
             const w = e.glyph.width;
             let gx = timeToX(curve, e.time) - w / 2;
+            // 같은 시점(또는 인접) 코드 2개가 같은 X 에 겹쳐 그려지지 않도록 오른쪽으로 밀어 배치한다.
+            if (prevRight !== Number.NEGATIVE_INFINITY && gx < prevRight + TAB_ONLY_CHORD_GAP) {
+                gx = prevRight + TAB_ONLY_CHORD_GAP;
+            }
             // 마디 렌더러 좌표계 기준 [0, width] 안에만 유지한다(오선보 Default 와 동일하게
             // 마디 첫 beat 코드는 clef 영역으로 살짝 넘칠 수 있지만 마디 밖으로는 나가지 않는다).
             const maxX = Math.max(0, renderer.width - w);
@@ -287,6 +295,7 @@ export class TabOnlyOverlayGlyph extends EffectGlyph {
                 gx = maxX;
             }
             e.glyph.x = gx;
+            prevRight = gx + w;
         }
         this.x = 0;
         this.y = 0;

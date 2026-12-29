@@ -26,6 +26,10 @@ describe('TabOnlyWordsCatalog v2', () => {
         expect(splitTabOnlyWords('I am a rockstar').bottom).toEqual(['I am a rockstar']);
         expect(splitTabOnlyWords('사랑해').bottom).toEqual(['사랑해']);
         expect(splitTabOnlyWords('P.M.').top).toEqual(['P.M.']);
+        // Turn C: 한글 연주 지시어 단독/괄호 → TOP (가사 오분류 방지)
+        expect(splitTabOnlyWords('드럼').top).toEqual(['드럼']);
+        expect(splitTabOnlyWords('(솔로)').top).toEqual(['(솔로)']);
+        expect(splitTabOnlyWords('낮은 D').top).toEqual(['낮은 D']);
     });
 
     it('TOP/BOTTOM 교집합 0', () => {
