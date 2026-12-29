@@ -8,15 +8,16 @@ import { NotationElement } from '@coderline/alphatab/NotationSettings';
 import { type ICanvas, TextAlign } from '@coderline/alphatab/platform/ICanvas';
 import type { BarRendererBase } from '@coderline/alphatab/rendering/BarRendererBase';
 import { EffectGlyph } from '@coderline/alphatab/rendering/glyphs/EffectGlyph';
-import { LyricsGlyph } from '@coderline/alphatab/rendering/glyphs/LyricsGlyph';
 import { ScoreBarRenderer } from '@coderline/alphatab/rendering/ScoreBarRenderer';
+import { StaveProfile } from '@coderline/alphatab/StaveProfile';
 
 /**
  * BandPlayer patch: TAB 전용 보기 모드(StaveProfile.Tab) 보완 로직.
  *
  * 오선보(standard notation) 보표가 렌더되지 않는 TAB 전용 모드에서,
- * 같은 트랙의 오선보 보표에 붙어 있는 코드(<harmony>)·가사(<lyric>)를
- * 마디 내 상대 시간 기준으로 TAB 렌더러에 다시 배치한다.
+ * 같은 트랙의 오선보 보표에 붙어 있는 코드(<harmony>)를 마디 내 상대 시간 기준으로
+ * TAB 렌더러에 다시 배치한다. `<lyric>`/`<words>` 가사는 TabOnlyTextEffects.ts 의
+ * 하단 가사 EffectInfo 가 담당한다(v2 — v1 상단 가사 오버레이 경로는 제거).
  *
  * 모든 함수는 "TAB 전용 보표 + 같은 트랙에 오선보 보표 존재 + 대표 TAB 보표" 조건에서만
  * 동작하므로 Default(오선보+TAB) 렌더링에는 영향을 주지 않는다.
@@ -43,10 +44,16 @@ export function isTabOnlyRepresentativeStaff(staff: Staff): boolean {
 
 /**
  * 현재 렌더링이 오선보 보표를 포함하지 않는 TAB 전용 프로파일인지 판정한다.
+ * 🚨 TabMixed(오선보 없이 마디선/리듬표시 제거된 멀티트랙 보기)와 구분하기 위해
+ *    staveProfile === StaveProfile.Tab 까지 엄격히 확인한다.
  */
 export function isTabOnlyRendering(renderer: BarRendererBase): boolean {
     const layout = renderer.scoreRenderer.layout;
     if (!layout) {
+        return false;
+    }
+    const settings = renderer.settings;
+    if (!settings || !settings.display || settings.display.staveProfile !== StaveProfile.Tab) {
         return false;
     }
     return !layout.profile.has(ScoreBarRenderer.StaffId);
@@ -80,43 +87,100 @@ export interface TabOnlyOverlayEvent {
     glyph: EffectGlyph;
 }
 
-function collectTabBeatTimes(bar: Bar, predicate: (b: Beat) => boolean): Set<number> {
-    const times = new Set<number>();
-    for (const v of bar.voices) {
+/**
+ * 마디 안 beat 시간→x 보간 곡선을 만든다(코드/가사/주법 오버레이 공용 유틸).
+ */
+export function buildBarBeatPoints(renderer: BarRendererBase, startX: number, endX: number): { t: number; x: number }[] {
+    const beatPoints: { t: number; x: number }[] = [];
+    for (const v of renderer.bar.voices) {
         for (const b of v.beats) {
-            if (predicate(b)) {
-                times.add(b.displayStart);
+            if (b.graceType !== GraceType.None) {
+                continue;
             }
+            const c = renderer.getBeatContainer(b);
+            if (!c) {
+                continue;
+            }
+            beatPoints.push({ t: b.displayStart, x: startX + c.x + c.onTimeX });
         }
     }
-    return times;
+    beatPoints.sort((a, b) => a.t - b.t || a.x - b.x);
+
+    const curve: { t: number; x: number }[] = [];
+    for (const p of beatPoints) {
+        if (curve.length > 0 && Math.abs(curve[curve.length - 1].t - p.t) < 1e-6) {
+            continue;
+        }
+        curve.push(p);
+    }
+    if (curve.length === 0 || curve[0].t > 1e-6) {
+        curve.unshift({ t: 0, x: startX });
+    }
+    const barDuration = renderer.bar.masterBar.calculateDuration();
+    if (curve[curve.length - 1].t < barDuration - 1e-6) {
+        curve.push({ t: barDuration, x: endX });
+    }
+    return curve;
 }
 
 /**
- * 오선보 보표의 코드 이벤트를 모은다. TAB 보표에 같은 시점의 코드가 이미 있으면 제외한다.
+ * 보간 곡선에서 시간(틱) → x 좌표.
  */
-export function collectTabOnlyChordEvents(renderer: BarRendererBase, tabBar: Bar, stdBar: Bar): TabOnlyOverlayEvent[] {
+export function timeToX(curve: { t: number; x: number }[], t: number): number {
+    if (t <= curve[0].t) {
+        return curve[0].x;
+    }
+    for (let i = 1; i < curve.length; i++) {
+        if (t <= curve[i].t) {
+            const a = curve[i - 1];
+            const b = curve[i];
+            const dt = b.t - a.t;
+            if (dt <= 0) {
+                return b.x;
+            }
+            return a.x + ((b.x - a.x) * (t - a.t)) / dt;
+        }
+    }
+    return curve[curve.length - 1].x;
+}
+
+/**
+ * 코드 이벤트를 모은다(TAB 보표 자체 코드 + 오선보 보표 코드).
+ * 🚨 중복 제거는 `displayStart + chord.name` 기준이다 — 같은 시점에 서로 다른 코드가
+ *    있으면 유실하지 않는다. TAB 첫 beat 에 자체 코드가 있어도 같은 마디의 다른 시점
+ *    오선보 코드가 합성 오버레이로 유지된다.
+ */
+export function collectTabOnlyChordEvents(renderer: BarRendererBase, tabBar: Bar, stdBar: Bar | null): TabOnlyOverlayEvent[] {
     const events: TabOnlyOverlayEvent[] = [];
-    const tabChordTimes = collectTabBeatTimes(tabBar, b => b.hasChord);
-    const seen = new Set<number>();
+    const seen = new Set<string>();
     const font = renderer.resources.elementFonts.get(NotationElement.EffectChordNames)!;
-    for (const v of stdBar.voices) {
+    const add = (b: Beat): void => {
+        if (!b.hasChord) {
+            return;
+        }
+        const chord = b.chord;
+        if (!chord) {
+            return;
+        }
+        const key = `${b.displayStart}\u0001${chord.name}`;
+        if (seen.has(key)) {
+            return;
+        }
+        seen.add(key);
+        const g = new TabOnlyChordGlyph(0, 0, chord, font);
+        g.beat = b;
+        events.push({ time: b.displayStart, glyph: g });
+    };
+    for (const v of tabBar.voices) {
         for (const b of v.beats) {
-            if (!b.hasChord) {
-                continue;
+            add(b);
+        }
+    }
+    if (stdBar) {
+        for (const v of stdBar.voices) {
+            for (const b of v.beats) {
+                add(b);
             }
-            const t = b.displayStart;
-            if (tabChordTimes.has(t) || seen.has(t)) {
-                continue;
-            }
-            seen.add(t);
-            const chord = b.chord;
-            if (!chord) {
-                continue;
-            }
-            const g = new TabOnlyChordGlyph(0, 0, chord, font);
-            g.beat = b;
-            events.push({ time: t, glyph: g });
         }
     }
     events.sort((a, b) => a.time - b.time);
@@ -124,50 +188,15 @@ export function collectTabOnlyChordEvents(renderer: BarRendererBase, tabBar: Bar
 }
 
 /**
- * 오선보 보표의 <lyric> 가사 이벤트를 모은다. TAB 보표에 같은 시점의 가사가 이미 있으면 제외한다.
+ * 마디에 (TAB 자체든 오선보든) 코드 이벤트가 하나라도 있는지.
  */
-export function collectTabOnlyLyricEvents(renderer: BarRendererBase, tabBar: Bar, stdBar: Bar): TabOnlyOverlayEvent[] {
-    const events: TabOnlyOverlayEvent[] = [];
-    const tabLyricTimes = collectTabBeatTimes(tabBar, b => !!b.lyrics && b.lyrics.length > 0);
-    const seen = new Set<number>();
-    const font = renderer.resources.elementFonts.get(NotationElement.EffectLyrics)!;
-    for (const v of stdBar.voices) {
-        for (const b of v.beats) {
-            if (!b.lyrics || b.lyrics.length === 0) {
-                continue;
-            }
-            const t = b.displayStart;
-            if (tabLyricTimes.has(t) || seen.has(t)) {
-                continue;
-            }
-            seen.add(t);
-            const g = new LyricsGlyph(0, 0, b.lyrics, font, TextAlign.Center);
-            g.beat = b;
-            events.push({ time: t, glyph: g });
-        }
-    }
-    events.sort((a, b) => a.time - b.time);
-    return events;
-}
-
-export function hasTabOnlyChordEvents(tabBar: Bar, stdBar: Bar): boolean {
-    const tabChordTimes = collectTabBeatTimes(tabBar, b => b.hasChord);
-    for (const v of stdBar.voices) {
-        for (const b of v.beats) {
-            if (b.hasChord && !tabChordTimes.has(b.displayStart)) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-export function hasTabOnlyLyricEvents(tabBar: Bar, stdBar: Bar): boolean {
-    const tabLyricTimes = collectTabBeatTimes(tabBar, b => !!b.lyrics && b.lyrics.length > 0);
-    for (const v of stdBar.voices) {
-        for (const b of v.beats) {
-            if (b.lyrics && b.lyrics.length > 0 && !tabLyricTimes.has(b.displayStart)) {
-                return true;
+export function hasTabOnlyChordEvents(tabBar: Bar, stdBar: Bar | null): boolean {
+    for (const bar of stdBar ? [tabBar, stdBar] : [tabBar]) {
+        for (const v of bar.voices) {
+            for (const b of v.beats) {
+                if (b.hasChord && b.chord) {
+                    return true;
+                }
             }
         }
     }
@@ -208,7 +237,7 @@ export class TabOnlyChordGlyph extends EffectGlyph {
 }
 
 /**
- * 한 마디의 코드/가사 이벤트를 담는 합성 글리프.
+ * 한 마디의 코드 이벤트를 담는 합성 글리프.
  * EffectBand 높이 계산에 참여하고, alignToRenderer() 가 마디 내 상대 시간으로
  * 각 자식 글리프의 x 좌표를 배치한다(최근접 beat 귀속/첫 beat 몰아넣기 금지).
  */
@@ -222,23 +251,9 @@ export class TabOnlyOverlayGlyph extends EffectGlyph {
     public override doLayout(): void {
         let h = 0;
         let w = 0;
-        const canvas = this.renderer.scoreRenderer.canvas!;
         for (const e of this.events) {
             e.glyph.renderer = this.renderer;
             e.glyph.doLayout();
-            if (e.glyph.width <= 0) {
-                // LyricsGlyph 는 높이만 계산하므로 폭을 직접 측정한다.
-                const g = e.glyph as LyricsGlyph;
-                if (g.font && g.lines) {
-                    canvas.font = g.font;
-                    for (const line of g.lines) {
-                        const size = canvas.measureText(line.length > 0 ? line : ' ');
-                        if (size.width > e.glyph.width) {
-                            e.glyph.width = size.width;
-                        }
-                    }
-                }
-            }
             if (e.glyph.height > h) {
                 h = e.glyph.height;
             }
@@ -257,57 +272,11 @@ export class TabOnlyOverlayGlyph extends EffectGlyph {
     public alignToRenderer(renderer: BarRendererBase): void {
         const startX = renderer.beatGlyphsStart;
         const endX = renderer.postBeatGlyphsStart;
-        const beatPoints: { t: number; x: number }[] = [];
-        for (const v of renderer.bar.voices) {
-            for (const b of v.beats) {
-                if (b.graceType !== GraceType.None) {
-                    continue;
-                }
-                const c = renderer.getBeatContainer(b);
-                if (!c) {
-                    continue;
-                }
-                beatPoints.push({ t: b.displayStart, x: startX + c.x + c.onTimeX });
-            }
-        }
-        beatPoints.sort((a, b) => a.t - b.t || a.x - b.x);
-
-        const curve: { t: number; x: number }[] = [];
-        for (const p of beatPoints) {
-            if (curve.length > 0 && Math.abs(curve[curve.length - 1].t - p.t) < 1e-6) {
-                continue;
-            }
-            curve.push(p);
-        }
-        if (curve.length === 0 || curve[0].t > 1e-6) {
-            curve.unshift({ t: 0, x: startX });
-        }
-        const barDuration = renderer.bar.masterBar.calculateDuration();
-        if (curve[curve.length - 1].t < barDuration - 1e-6) {
-            curve.push({ t: barDuration, x: endX });
-        }
-
-        const xAt = (t: number): number => {
-            if (t <= curve[0].t) {
-                return curve[0].x;
-            }
-            for (let i = 1; i < curve.length; i++) {
-                if (t <= curve[i].t) {
-                    const a = curve[i - 1];
-                    const b = curve[i];
-                    const dt = b.t - a.t;
-                    if (dt <= 0) {
-                        return b.x;
-                    }
-                    return a.x + ((b.x - a.x) * (t - a.t)) / dt;
-                }
-            }
-            return curve[curve.length - 1].x;
-        };
+        const curve = buildBarBeatPoints(renderer, startX, endX);
 
         for (const e of this.events) {
             const w = e.glyph.width;
-            let gx = xAt(e.time) - w / 2;
+            let gx = timeToX(curve, e.time) - w / 2;
             // 마디 렌더러 좌표계 기준 [0, width] 안에만 유지한다(오선보 Default 와 동일하게
             // 마디 첫 beat 코드는 clef 영역으로 살짝 넘칠 수 있지만 마디 밖으로는 나가지 않는다).
             const maxX = Math.max(0, renderer.width - w);

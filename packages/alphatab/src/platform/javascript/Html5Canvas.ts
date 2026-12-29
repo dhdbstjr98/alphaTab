@@ -58,6 +58,11 @@ export class Html5Canvas implements ICanvas {
         this._context.textBaseline = 'hanging';
         this._context.scale(Environment.highDpiFactor * scale, Environment.highDpiFactor * scale);
         this._context.lineWidth = this._lineWidth;
+        // BandPlayer patch: 새 partial 렌더 컨텍스트에는 color setter 의 조기반환(_color.rgba 동일)이
+        // 걸려 이전 색이 재적용되지 않는다 → scoreInfoColor(다크 모드 튜닝 표기) 등이 #000 으로 남는다.
+        // beginRender 마다 현재 _color 를 새 컨텍스트에 직접 재적용한다.
+        this._context.strokeStyle = this._color.rgba;
+        this._context.fillStyle = this._color.rgba;
     }
 
     public endRender(): unknown {

@@ -2,7 +2,9 @@
 // 132곡 원본 MusicXML <words> 4,988개(공백 트림 라인 기준 4,981개, 고유 1,305개) 전수 스캔으로 확정했다.
 // - TOP: 주법 약어·연주 지시·<words> 표기 코드/구간 지시 (코드 아래, TAB 바로 위 행)
 // - BOTTOM: 가사로 확인된 문자열 (리듬 최하단 아래)
-// - 카탈로그에 없는 신규 문자열은 안전하게 TOP 으로 표시한다(기존 동작 유지, 검수 리포트 기록).
+// - 카탈로그에 없는 신규 문자열은 splitTabOnlyWords() 규칙으로 분류한다(v2):
+//    ① 연주/튜닝 지시 패턴 → TOP  ② BOTTOM 카탈로그 → BOTTOM
+//    ③ 한글 포함 또는 3어절 이상 일반 문장 → BOTTOM(가사)  ④ 그 외 짧은 영문 약어/기호 → TOP
 
 export const TAB_ONLY_WORDS_TOP: Set<string> = new Set<string>([
     'T', 'H', 'P', 'S', 'H P', 'H/P',
@@ -17,6 +19,10 @@ export const TAB_ONLY_WORDS_TOP: Set<string> = new Set<string>([
     'C', 'D', 'E', 'G', '/G', '/A',
     '/D', '/F#', '/G#', 'GG CC D', 'GG DD C', '(낮은 D)',
     '(낮은  D)', '(시작)',
+    // 2026-12-29 검수: 원본 MusicXML 문맥 재확인으로 TOP 으로 이동
+    //  #27 'Eb 하프다운 튜닝' → measure 2, <direction placement="above"><staff>1</staff> (연주 전 튜닝 지시)
+    //  #28 '드럼' → <direction placement="above"><staff>2</staff> TAB 음표 사이의 연주/구간 지시
+    'Eb 하프다운 튜닝', '드럼',
 ]);
 
 export const TAB_ONLY_WORDS_BOTTOM: Set<string> = new Set<string>([
@@ -36,7 +42,7 @@ export const TAB_ONLY_WORDS_BOTTOM: Set<string> = new Set<string>([
     'Born to be gambler 배운 적 없지 Even no tutor 최악의 패를 가지고 싹 쓸어 한 수 배우고 싶음 더 예의 있게 굴어    승리를', 'But', 'But is it worth the price of our soul?', 'But whatever, let\'s get lost on Mars', 'C\'mon!', 'Celebrity skin, is this your chin, or is that war you\'re waging?',
     'Chaos,', 'Come', 'Come on', 'Come together', 'Come together,', 'DDANCE DDANCE body movin\' movin\'',
     'Decision time, a big talk brews, and we know it', 'Destruction leads to a very rough road but it also breeds creation', 'Disco', 'Do you think you are so fucking special?', 'Don\'t ask me why', 'Dream of Californication',
-    'Eb 하프다운 튜닝', 'Everybody make some noise, Fight for your right', 'Everybody make some noise, Fight for your right, uh', 'First born unicorn', 'Fishing-girls', 'Frieden,',
+    'Everybody make some noise, Fight for your right', 'Everybody make some noise, Fight for your right, uh', 'First born unicorn', 'Fishing-girls', 'Frieden,',
     'From', 'Gaze at the horizon without living in fear?', 'Glaube,', 'Glitter in the sky, glitter in my eyes', 'Glitter in the sky, glitter in our eyes', 'Go ahead',
     'Go vamos vamos vamos vamos', 'Go! I know better than to do such a thing', 'Go! Out of mind! I\'m gonna do it just for you', 'Go! Out of sight! You had better do it now', 'Go! Out of the Blue! Take advance of your fear', 'Got to be a joker, he just do what he please',
     'Got to be good-looking, \'cause he\'s so hard to see', 'Grausamkeit.', 'Hardcore soft porn', 'He bag production, he got walrus gumboot', 'He got', 'He got Ono sideboard, he one spinal cracker',
@@ -124,7 +130,7 @@ export const TAB_ONLY_WORDS_BOTTOM: Set<string> = new Set<string>([
     '대통령이', '대한민국 안녕하세요?', '대한민국에 진짜 펑크가 어디있냐 이 개xx들아', '댁이 왜 거기서 나와', '더 이상 안돼 너와 이젠 아니야', '더는 버석거리지않을 만큼',
     '도대체 뭘 거는지', '도대체 이런일이', '도대체 이런일이 벌어질까', '도오 오못테룬다로', '도와줘요', '독신주의거나',
     '돌아봐요', '되', '되돌릴 수 있는 게 아니면', '두근두근할 거야', '뒤로 한 채 혼자 도망치는 나에겐', '뒤로한 채 혼자 도망치는 나에게',
-    '드럼', '들어온 걸', '들어줘요', '따뜻한 그 손을 대신 할 수가 없네', '딱히 정답은 아닌 것 같은데', '때론 울고 웃으며',
+    '들어온 걸', '들어줘요', '따뜻한 그 손을 대신 할 수가 없네', '딱히 정답은 아닌 것 같은데', '때론 울고 웃으며',
     '때론 지나치게 너무 열심히', '떠나버린 내겐 아무 상관 없는 걸', '떠나지 않은 채 내 곁에 있어줬던 건 너야', '또 쌍둥이를 낳을 거야', '또 아프게 할 날 알아', '또 죽도록 진심이야',
     '뚫고 들어올 사람', '뜨거운 지옥으로', '뜨겁던 관객의 찬사도', '라도 다 괜찮다고', '라라라', '라라라라라랄 랄라라라',
     '라라라라라랄라', '라랄랄라라라', '라랄랄라라랄라라라라라라', '락스타가 될 거야', '랄랄라라 랄라라 랄라', '랄랄라라 랄라라랄라',

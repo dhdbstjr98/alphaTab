@@ -10,6 +10,7 @@ import {
     getTabOnlySiblingBar,
     hasTabOnlyChordEvents,
     isTabOnlyRendering,
+    isTabOnlyRepresentativeStaff,
     TabOnlyOverlayGlyph
 } from '@coderline/alphatab/rendering/glyphs/TabOnlyOverlayGlyph';
 import { EffectInfo } from '@coderline/alphatab/rendering/EffectInfo';
@@ -38,28 +39,25 @@ export class ChordsEffectInfo extends EffectInfo {
     }
 
     public shouldCreateGlyph(_settings: Settings, beat: Beat, renderer?: BarRendererBase): boolean {
+        // BandPlayer patch: TAB 전용 대표 보표에서는 마디 첫 beat 에 합성 오버레이 글리프 하나만
+        // 만든다. TAB 첫 beat 에 자체 코드(beat.hasChord)가 있어도 같은 마디 다른 시점의 오선보
+        // 코드가 누락되지 않도록, 오버레이가 TAB 자체 코드 + 오선보 코드를 모두 통합 수집한다.
+        if (renderer && isTabOnlyRendering(renderer) && isTabOnlyRepresentativeStaff(beat.voice.bar.staff)) {
+            if (beat.voice.index !== 0 || beat.index !== 0) {
+                return false;
+            }
+            return hasTabOnlyChordEvents(beat.voice.bar, getTabOnlySiblingBar(beat.voice.bar));
+        }
         if (beat.hasChord) {
             return true;
         }
-        // BandPlayer patch: TAB 전용 보기 모드에서만 같은 트랙 오선보 보표의 코드를
-        // 마디 첫 beat 에 합성 글리프로 한 번만 생성한다(마디 내 시간 기준 배치).
-        if (!renderer || !isTabOnlyRendering(renderer)) {
-            return false;
-        }
-        if (beat.voice.index !== 0 || beat.index !== 0) {
-            return false;
-        }
-        const sibling = getTabOnlySiblingBar(beat.voice.bar);
-        return !!sibling && hasTabOnlyChordEvents(beat.voice.bar, sibling);
+        return false;
     }
 
     public createNewGlyph(renderer: BarRendererBase, beat: Beat): EffectGlyph {
-        if (!beat.hasChord) {
+        if (isTabOnlyRendering(renderer) && isTabOnlyRepresentativeStaff(beat.voice.bar.staff)) {
             const overlay = new TabOnlyOverlayGlyph(0, 0);
-            const sibling = getTabOnlySiblingBar(beat.voice.bar);
-            if (sibling) {
-                overlay.events = collectTabOnlyChordEvents(renderer, beat.voice.bar, sibling);
-            }
+            overlay.events = collectTabOnlyChordEvents(renderer, beat.voice.bar, getTabOnlySiblingBar(beat.voice.bar));
             return overlay;
         }
         const showDiagram = beat.voice.bar.staff.track.score.stylesheet.globalDisplayChordDiagramsInScore;
