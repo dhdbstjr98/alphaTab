@@ -277,25 +277,53 @@ export class TabOnlyOverlayGlyph extends EffectGlyph {
         const endX = renderer.postBeatGlyphsStart;
         const curve = buildBarBeatPoints(renderer, startX, endX);
 
+        const n = this.events.length;
+        const widths: number[] = new Array(n);
+        const lefts: number[] = new Array(n);
+        // 1) 순방향 배치: 시간순 anchor 중심 + 앞 글리프와 최소 간격 확보
         let prevRight = Number.NEGATIVE_INFINITY;
-        for (const e of this.events) {
+        for (let i = 0; i < n; i++) {
+            const e = this.events[i];
             const w = e.glyph.width;
+            widths[i] = w;
             let gx = timeToX(curve, e.time) - w / 2;
-            // 같은 시점(또는 인접) 코드 2개가 같은 X 에 겹쳐 그려지지 않도록 오른쪽으로 밀어 배치한다.
             if (prevRight !== Number.NEGATIVE_INFINITY && gx < prevRight + TAB_ONLY_CHORD_GAP) {
                 gx = prevRight + TAB_ONLY_CHORD_GAP;
             }
-            // 마디 렌더러 좌표계 기준 [0, width] 안에만 유지한다(오선보 Default 와 동일하게
-            // 마디 첫 beat 코드는 clef 영역으로 살짝 넘칠 수 있지만 마디 밖으로는 나가지 않는다).
-            const maxX = Math.max(0, renderer.width - w);
-            if (gx < 0) {
-                gx = 0;
-            }
-            if (gx > maxX) {
-                gx = maxX;
-            }
-            e.glyph.x = gx;
+            lefts[i] = gx;
             prevRight = gx + w;
+        }
+        // 2) 마디 우측 경계를 넘으면 오른쪽에서 왼쪽으로 되밀기(back-push) — 간격 유지
+        let rightEdge = Math.max(0, renderer.width);
+        for (let i = n - 1; i >= 0; i--) {
+            if (lefts[i] + widths[i] > rightEdge) {
+                lefts[i] = rightEdge - widths[i];
+            }
+            rightEdge = lefts[i] - TAB_ONLY_CHORD_GAP;
+        }
+        // 3) 마디 왼쪽 경계(0) 미만이면 0 에서 시작해 순방향 간격 재확보
+        let leftEdge = 0;
+        for (let i = 0; i < n; i++) {
+            if (lefts[i] < leftEdge) {
+                lefts[i] = leftEdge;
+            }
+            leftEdge = lefts[i] + widths[i] + TAB_ONLY_CHORD_GAP;
+        }
+        // 4) 확정 좌표 반영 + 전체 배치 폭 갱신
+        let minLeft = Number.POSITIVE_INFINITY;
+        let maxRight = Number.NEGATIVE_INFINITY;
+        for (let i = 0; i < n; i++) {
+            const e = this.events[i];
+            e.glyph.x = lefts[i];
+            if (lefts[i] < minLeft) {
+                minLeft = lefts[i];
+            }
+            if (lefts[i] + widths[i] > maxRight) {
+                maxRight = lefts[i] + widths[i];
+            }
+        }
+        if (n > 0) {
+            this.width = Math.max(0, maxRight - minLeft);
         }
         this.x = 0;
         this.y = 0;

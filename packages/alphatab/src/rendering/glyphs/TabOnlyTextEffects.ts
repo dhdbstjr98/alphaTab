@@ -780,10 +780,6 @@ export class TabOnlyWordsTopEffectInfo extends EffectInfo {
         }
         band.height = h;
         band.originalHeight = h;
-        const slot = band.slot;
-        if (slot && slot.shared && slot.shared.uniqueEffectId === band.info.effectId) {
-            slot.shared.height = h;
-        }
     }
 }
 
@@ -848,12 +844,10 @@ export class TabOnlyBottomLyricsEffectInfo extends EffectInfo {
             return;
         }
         // 🚨 예비 레이아웃(좁은 폭)에서 커진 높이가 최종 폭에서 줄어들지 않던 단방향 갱신 버그 수정:
-        //    증가·감소 모두 최종 실측값으로 반영하고, 슬롯 공유 높이도 함께 갱신한다.
+        //    증가·감소 모두 최종 실측값으로 반영한다.
+        //    공유 슬롯 높이(slot.shared.height)는 마디별로 덮어쓰지 않고 EffectBandContainer 가
+        //    전체 마디 최댓값으로 재계산한다(뒤 마디가 앞 마디를 깎아 가사가 잘리는 문제 방지).
         band.height = h;
         band.originalHeight = h;
-        const slot = band.slot;
-        if (slot && slot.shared && slot.shared.uniqueEffectId === band.info.effectId) {
-            slot.shared.height = h;
-        }
     }
 }

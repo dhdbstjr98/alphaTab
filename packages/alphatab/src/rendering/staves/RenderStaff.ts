@@ -10,6 +10,7 @@ import {
 import type { BarLayoutingInfo } from '@coderline/alphatab/rendering/staves/BarLayoutingInfo';
 import type { StaffSystem } from '@coderline/alphatab/rendering/staves/StaffSystem';
 import type { StaffTrackGroup } from '@coderline/alphatab/rendering/staves/StaffTrackGroup';
+import { StaveProfile } from '@coderline/alphatab/StaveProfile';
 
 /**
  * A Staff represents a single line within a StaffSystem.
@@ -258,6 +259,24 @@ export class RenderStaff {
             for (const renderer of this.barRenderers) {
                 renderer.finalizeRenderer();
             }
+        }
+
+        // BandPlayer fork fix (TAB 전용): 예비 레이아웃에서 부풀었던 상/하단 오버플로(가사 밴드 등)를
+        //  최종 값으로 축소 재계산한다(단조 증가로 남아 가사가 리듬 아래로 붕 뜨는 문제 해소).
+        if (this.system.layout.renderer.settings.display.staveProfile === StaveProfile.Tab) {
+            let top = 0;
+            let bottom = 0;
+            for (const r of this.barRenderers) {
+                if (r.topOverflow > top) {
+                    top = r.topOverflow;
+                }
+                if (r.bottomOverflow > bottom) {
+                    bottom = r.bottomOverflow;
+                }
+            }
+            this.topOverflow = Math.ceil(top);
+            this.bottomOverflow = Math.ceil(bottom);
+            topOverflow = this.topOverflow;
         }
 
         if (this.height > 0) {
